@@ -1,5 +1,5 @@
-const SHELL_CACHE = 'park-holidays-shell-v3';
-const API_CACHE = 'park-holidays-api-v3';
+const SHELL_CACHE = 'park-holidays-shell-v4';
+const API_CACHE = 'park-holidays-api-v4';
 
 const SHELL_ASSETS = [
   './',
