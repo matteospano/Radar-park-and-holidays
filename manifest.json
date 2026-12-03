@@ -1,0 +1,19 @@
+{
+  "name": "Park & Radar",
+  "short_name": "ParkRadar",
+  "description": "Posizione auto rapida a scadenza 24h e radar meteo per mete salvate.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "./image-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
