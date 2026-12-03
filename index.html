@@ -8,25 +8,25 @@
   <link rel="apple-touch-icon" href="./image-192.png" />
   <link rel="stylesheet" href="./style.css" />
   <script src="./app.js" defer></script>
-  <title>Park & Radar</title>
+  <title>Radar: park and holidays</title>
 </head>
 <body>
 
-  <nav>
-    <button id="nav-car" class="active" data-tab="car">Auto</button>
-    <button id="nav-radar" data-tab="radar">Radar Mete</button>
+  <nav id="main-nav">
+    <button id="nav-car" type="button" class="active" data-tab="car">Auto</button>
+    <button id="nav-radar" type="button" data-tab="radar">Vacanze</button>
   </nav>
 
   <main>
     <!-- SCHEDA 1: AUTO (ZERO RETE ALL'AVVIO) -->
     <section id="tab-car" class="tab active">
       <div id="car-saved-view" class="card hidden">
-        <button id="btn-clear-car" class="btn-close" title="Elimina posizione">✕</button>
+        <button id="btn-clear-car" type="button" class="btn-close" title="Elimina posizione">✕</button>
         <h2>Auto Parcheggiata</h2>
         <p id="car-meta" class="muted"></p>
         <p id="car-note-display" style="margin-top: 10px; font-weight: 500;"></p>
         <img id="car-photo-display" class="preview hidden" alt="Foto parcheggio" />
-        <audio id="car-audio-display" controls class="hidden"></audio>
+        <audio id="car-audio-display" controls playsinline class="hidden"></audio>
         <a id="car-maps-link" target="_blank" rel="noopener" class="btn btn-ok" style="text-decoration:none;">
           Apri Navigatore verso l'Auto
         </a>
@@ -49,23 +49,24 @@
         </div>
 
         <img id="draft-photo" class="preview hidden" alt="Anteprima" />
-        <audio id="draft-audio" controls class="hidden"></audio>
+        <audio id="draft-audio" controls playsinline class="hidden"></audio>
+        <p id="media-status" class="status-msg"></p>
 
-        <button id="btn-save-car" class="btn btn-primary">
+        <button id="btn-save-car" type="button" class="btn btn-primary">
           Salva Posizione Attuale
         </button>
-        <p id="gps-status" class="muted" style="margin-top:8px; text-align:center;"></p>
+        <p id="gps-status" class="status-msg" style="text-align:center;">v0.1</p>
       </div>
     </section>
 
-    <!-- SCHEDA 2: RADAR METE (CARICA API SOLO ALL'APERTURA) -->
+    <!-- SCHEDA 2: VACANZE (CARICA API SOLO ALL'APERTURA) -->
     <section id="tab-radar" class="tab">
       <div class="tags" id="tag-bar"></div>
 
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center;">
           <h2>Mete Consigliate</h2>
-          <button id="btn-toggle-prefs" class="btn-secondary" style="width:auto; margin:0; padding:6px 10px; font-size:0.8rem;">
+          <button id="btn-toggle-prefs" type="button" class="btn-secondary" style="width:auto; margin:0; padding:6px 10px; font-size:0.8rem;">
             Soglie
           </button>
         </div>
@@ -96,12 +97,12 @@
           </div>
         </div>
 
-        <p id="radar-status" class="muted" style="margin-top:8px;">Seleziona la scheda per verificare il meteo...</p>
+        <p id="radar-status" class="status-msg">Seleziona la scheda per verificare il meteo...</p>
         <div id="radar-results"></div>
       </div>
 
       <div class="card">
-        <h2>Aggiungi Meta al Radar</h2>
+        <h2>Aggiungi Meta Vacanza</h2>
         <div class="row">
           <input type="text" id="new-place-query" placeholder="Es. Livigno, Ibiza, Tokyo..." />
           <select id="new-place-tag" style="max-width:140px;">
@@ -110,10 +111,10 @@
           </select>
         </div>
         <div class="row">
-          <button id="btn-add-by-name" class="btn btn-secondary">Cerca e Salva</button>
-          <button id="btn-add-current" class="btn btn-secondary">Usa Posizione Attuale</button>
+          <button id="btn-add-by-name" type="button" class="btn btn-secondary">Cerca e Salva</button>
+          <button id="btn-add-current" type="button" class="btn btn-secondary">Usa Posizione Attuale</button>
         </div>
-        <p id="add-place-status" class="muted" style="margin-top:6px;"></p>
+        <p id="add-place-status" class="status-msg"></p>
       </div>
     </section>
   </main>

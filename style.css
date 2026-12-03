@@ -44,6 +44,7 @@ nav button {
   font-size: 0.95rem;
   cursor: pointer;
   border-bottom: 3px solid transparent;
+  touch-action: manipulation;
 }
 
 nav button.active {
@@ -87,6 +88,17 @@ p.muted {
   line-height: 1.4;
 }
 
+.status-msg {
+  margin-top: 8px;
+  font-size: 0.86rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.status-msg.err {
+  color: #fca5a5;
+}
+
 .btn {
   width: 100%;
   padding: 14px;
@@ -101,6 +113,7 @@ p.muted {
   gap: 8px;
   margin-top: 10px;
   transition: opacity 0.15s;
+  touch-action: manipulation;
 }
 
 .btn:active {
@@ -117,6 +130,12 @@ p.muted {
   color: var(--text);
   font-size: 0.9rem;
   padding: 10px;
+}
+
+.btn-recording {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fca5a5;
+  border: 1px solid var(--danger);
 }
 
 .btn-ok {
