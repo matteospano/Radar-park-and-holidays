@@ -1,7 +1,7 @@
 {
-  "name": "Park & Radar",
-  "short_name": "ParkRadar",
-  "description": "Posizione auto rapida a scadenza 24h e radar meteo per mete salvate.",
+  "name": "Radar: park and holidays",
+  "short_name": "Park & Holidays",
+  "description": "Posizione auto rapida a scadenza 24h e radar meteo per le vacanze.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
