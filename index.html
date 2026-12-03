@@ -55,13 +55,16 @@
         <button id="btn-save-car" type="button" class="btn btn-primary">
           Salva Posizione Attuale
         </button>
-        <p id="gps-status" class="status-msg" style="text-align:center;">v0.1</p>
+        <p id="gps-status" class="status-msg" style="text-align:center;">v0.2</p>
       </div>
     </section>
 
     <!-- SCHEDA 2: VACANZE (CARICA API SOLO ALL'APERTURA) -->
     <section id="tab-radar" class="tab">
-      <div class="tags" id="tag-bar"></div>
+      <div class="tags-wrapper">
+        <div class="tags" id="tag-bar"></div>
+        <button id="btn-add-tag" type="button" class="tag-add-btn">+ Tag</button>
+      </div>
 
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center;">
@@ -90,8 +93,8 @@
             <div>
               <label class="muted">Mostra escluse</label>
               <select id="pref-show-hidden">
-                <option value="no">Nascondi non idonee</option>
-                <option value="yes">Mostra anche escluse</option>
+                <option value="no">Nascondi scartate</option>
+                <option value="yes">Mostra anche scartate</option>
               </select>
             </div>
           </div>
@@ -103,15 +106,17 @@
 
       <div class="card">
         <h2>Aggiungi Meta Vacanza</h2>
-        <div class="row">
-          <input type="text" id="new-place-query" placeholder="Es. Livigno, Ibiza, Tokyo..." />
-          <select id="new-place-tag" style="max-width:140px;">
-            <option value="weekend">Prossimo Weekend</option>
-            <option value="gennaio">Mese di Gennaio</option>
-          </select>
+
+        <label class="muted" for="new-place-tag">Salva nel Tag:</label>
+        <select id="new-place-tag"></select>
+
+        <div class="autocomplete-box">
+          <input type="text" id="new-place-query" autocomplete="off" placeholder="Scrivi città o località (es. Alessandria)..." />
+          <div id="search-suggestions" class="suggestions-list hidden"></div>
         </div>
+
         <div class="row">
-          <button id="btn-add-by-name" type="button" class="btn btn-secondary">Cerca e Salva</button>
+          <button id="btn-add-by-name" type="button" class="btn btn-secondary">Aggiungi Selezionata</button>
           <button id="btn-add-current" type="button" class="btn btn-secondary">Usa Posizione Attuale</button>
         </div>
         <p id="add-place-status" class="status-msg"></p>
