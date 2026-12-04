@@ -24,17 +24,38 @@
         <button id="btn-clear-car" type="button" class="btn-close" title="Elimina posizione">✕</button>
         <h2>Auto Parcheggiata</h2>
         <p id="car-meta" class="muted"></p>
-        <p id="car-note-display" style="margin-top: 10px; font-weight: 500;"></p>
+
+        <textarea id="car-saved-note" rows="2" placeholder="Aggiungi o modifica nota (es. Piano -2, Settore B)..."></textarea>
+        <p id="saved-note-status" class="status-msg"></p>
+
         <img id="car-photo-display" class="preview hidden" alt="Foto parcheggio" />
         <audio id="car-audio-display" controls playsinline class="hidden"></audio>
-        <a id="car-maps-link" target="_blank" rel="noopener" class="btn btn-ok" style="text-decoration:none;">
+
+        <a id="car-maps-link" target="_blank" rel="noopener" class="btn btn-ok">
           Apri Navigatore verso l'Auto
         </a>
+
+        <div class="row">
+          <label class="btn btn-secondary" style="cursor:pointer;">
+            Foto
+            <input type="file" accept="image/*" capture="environment" id="car-edit-photo-input" class="hidden" />
+          </label>
+          <button id="btn-remove-saved-photo" type="button" class="btn-mini-danger hidden">Rimuovi Foto</button>
+        </div>
+
+        <div class="row">
+          <button id="btn-edit-record" type="button" class="btn btn-secondary">
+            Nota Vocale
+          </button>
+          <button id="btn-remove-saved-audio" type="button" class="btn-mini-danger hidden">Rimuovi Audio</button>
+        </div>
+
+        <p id="saved-media-status" class="status-msg"></p>
       </div>
 
       <div id="car-empty-view" class="card">
         <h2>Dove hai lasciato l'auto?</h2>
-        <p class="muted">Nessuna posizione recente (ultime 24h). Salva ora il punto GPS preciso con eventuali promemoria.</p>
+        <p class="muted">Nessuna posizione recente (ultime 24h). Salva ora il punto GPS preciso.</p>
 
         <textarea id="car-note-input" rows="2" placeholder="Nota rapida (es. Piano -2, Settore B, vicino ascensore)..."></textarea>
 
@@ -55,8 +76,10 @@
         <button id="btn-save-car" type="button" class="btn btn-primary">
           Salva Posizione Attuale
         </button>
-        <p id="gps-status" class="status-msg" style="text-align:center;">v0.2</p>
+        <p id="gps-status" class="status-msg" style="text-align:center;"></p>
       </div>
+
+      <div class="version-footer">Radar: Park &amp; Holidays v0.3</div>
     </section>
 
     <!-- SCHEDA 2: VACANZE (CARICA API SOLO ALL'APERTURA) -->
@@ -67,35 +90,67 @@
       </div>
 
       <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <h2>Mete Consigliate</h2>
-          <button id="btn-toggle-prefs" type="button" class="btn-secondary" style="width:auto; margin:0; padding:6px 10px; font-size:0.8rem;">
-            Soglie
-          </button>
+        <div class="radar-header-row">
+          <h2 style="margin-bottom:0;">Mete Consigliate</h2>
+          <div class="radar-toolbar">
+            <button id="btn-toggle-hidden" type="button" class="btn-icon" title="Mostra o nascondi mete scartate">
+              <span id="icon-filter">▾</span>
+              <span id="label-filter">Nascoste</span>
+            </button>
+            <button id="btn-toggle-prefs" type="button" class="btn-icon">
+              Soglie
+            </button>
+          </div>
         </div>
 
-        <div id="prefs-panel" class="hidden" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border);">
-          <div class="row">
-            <div>
-              <label class="muted">Vento max (km/h)</label>
-              <input type="number" id="pref-wind" value="25" />
-            </div>
-            <div>
-              <label class="muted">Pioggia max (mm)</label>
-              <input type="number" id="pref-rain" value="5" step="0.5" />
+        <div id="prefs-panel" class="hidden" style="margin-top:10px; padding-top:8px; border-top:1px solid var(--border);">
+          <div class="pref-row">
+            <label class="pref-toggle">
+              <input type="checkbox" id="en-temp-min" />
+              <span>Temp. min &gt; di (°C)</span>
+            </label>
+            <div class="pref-input-wrap">
+              <input type="number" id="pref-temp-min" step="1" />
             </div>
           </div>
-          <div class="row">
-            <div>
-              <label class="muted">Temp. max minima (°C)</label>
-              <input type="number" id="pref-temp" value="5" />
+
+          <div class="pref-row">
+            <label class="pref-toggle">
+              <input type="checkbox" id="en-temp-max" />
+              <span>Temp. max &lt; di (°C)</span>
+            </label>
+            <div class="pref-input-wrap">
+              <input type="number" id="pref-temp-max" step="1" />
             </div>
-            <div>
-              <label class="muted">Mostra escluse</label>
-              <select id="pref-show-hidden">
-                <option value="no">Nascondi scartate</option>
-                <option value="yes">Mostra anche scartate</option>
-              </select>
+          </div>
+
+          <div class="pref-row">
+            <label class="pref-toggle">
+              <input type="checkbox" id="en-wind" />
+              <span>Vento max (km/h)</span>
+            </label>
+            <div class="pref-input-wrap">
+              <input type="number" id="pref-wind" step="1" />
+            </div>
+          </div>
+
+          <div class="pref-row">
+            <label class="pref-toggle">
+              <input type="checkbox" id="en-rain" />
+              <span>Pioggia max (mm)</span>
+            </label>
+            <div class="pref-input-wrap">
+              <input type="number" id="pref-rain" step="0.5" />
+            </div>
+          </div>
+
+          <div class="pref-row">
+            <label class="pref-toggle">
+              <input type="checkbox" id="en-waves" />
+              <span>Onde max (m)</span>
+            </label>
+            <div class="pref-input-wrap">
+              <input type="number" id="pref-waves" step="0.1" />
             </div>
           </div>
         </div>
