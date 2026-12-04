@@ -2,10 +2,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DB_NAME = 'ParkHolidaysDB';
 const DB_STORE = 'spots';
 
+let currentSpotCache = null;
 let draftPhotoBase64 = null;
 let draftAudioBase64 = null;
-let mediaRecorder = null;
-let audioChunks = [];
+
+let draftRecorder = null;
+let draftAudioChunks = [];
+
+let editRecorder = null;
+let editAudioChunks = [];
 
 let activeTag = 'weekend';
 let lastWeatherCache = [];
@@ -23,10 +28,17 @@ const DEFAULT_PLACES = [
 ];
 
 const DEFAULT_PREFS = {
+  enTempMin: true,
+  tempMin: 5,
+  enTempMax: false,
+  tempMax: 30,
+  enWind: true,
   wind: 25,
+  enRain: true,
   rain: 5,
-  temp: 5,
-  showHidden: 'no'
+  enWaves: false,
+  waves: 1.2,
+  showHidden: false
 };
 
 /* --- SERVICE WORKER --- */
@@ -56,6 +68,7 @@ function openSpotDb() {
 
 async function saveSpotRecord(spot) {
   const payload = { id: 'current_car', ...spot };
+  currentSpotCache = payload;
   try {
     const db = await openSpotDb();
     await new Promise((resolve, reject) => {
@@ -79,16 +92,25 @@ async function loadSpotRecord() {
       req.onsuccess = () => resolve(req.result || null);
       req.onerror = () => reject(req.error);
     });
-    if (record) return record;
+    if (record) {
+      currentSpotCache = record;
+      return record;
+    }
   } catch {
     // Fallback
   }
 
   const raw = localStorage.getItem('park_spot_fallback');
-  return raw ? JSON.parse(raw) : null;
+  if (raw) {
+    currentSpotCache = JSON.parse(raw);
+    return currentSpotCache;
+  }
+  currentSpotCache = null;
+  return null;
 }
 
 async function deleteSpotRecord() {
+  currentSpotCache = null;
   localStorage.removeItem('park_spot_fallback');
   try {
     const db = await openSpotDb();
@@ -122,20 +144,66 @@ function loadPrefs() {
 
 function applyPrefsToInputs() {
   const prefs = loadPrefs();
+  document.getElementById('en-temp-min').checked = Boolean(prefs.enTempMin);
+  document.getElementById('pref-temp-min').value = prefs.tempMin;
+
+  document.getElementById('en-temp-max').checked = Boolean(prefs.enTempMax);
+  document.getElementById('pref-temp-max').value = prefs.tempMax;
+
+  document.getElementById('en-wind').checked = Boolean(prefs.enWind);
   document.getElementById('pref-wind').value = prefs.wind;
+
+  document.getElementById('en-rain').checked = Boolean(prefs.enRain);
   document.getElementById('pref-rain').value = prefs.rain;
-  document.getElementById('pref-temp').value = prefs.temp;
-  document.getElementById('pref-show-hidden').value = prefs.showHidden;
+
+  document.getElementById('en-waves').checked = Boolean(prefs.enWaves);
+  document.getElementById('pref-waves').value = prefs.waves;
+
+  syncHiddenFilterButton(Boolean(prefs.showHidden));
 }
 
-function handlePrefsChange() {
-  const prefs = {
-    wind: parseFloat(document.getElementById('pref-wind').value) || 0,
-    rain: parseFloat(document.getElementById('pref-rain').value) || 0,
-    temp: parseFloat(document.getElementById('pref-temp').value) ?? -20,
-    showHidden: document.getElementById('pref-show-hidden').value
+function syncHiddenFilterButton(showHidden) {
+  const btn = document.getElementById('btn-toggle-hidden');
+  const icon = document.getElementById('icon-filter');
+  const label = document.getElementById('label-filter');
+  if (!btn || !icon || !label) return;
+  btn.classList.toggle('active-filter', showHidden);
+  icon.textContent = showHidden ? '◉' : '▾';
+  label.textContent = showHidden ? 'Tutte' : 'Nascoste';
+}
+
+function readPrefsFromDom() {
+  const current = loadPrefs();
+  return {
+    enTempMin: document.getElementById('en-temp-min').checked,
+    tempMin: parseFloat(document.getElementById('pref-temp-min').value) ?? 5,
+    enTempMax: document.getElementById('en-temp-max').checked,
+    tempMax: parseFloat(document.getElementById('pref-temp-max').value) ?? 30,
+    enWind: document.getElementById('en-wind').checked,
+    wind: parseFloat(document.getElementById('pref-wind').value) ?? 25,
+    enRain: document.getElementById('en-rain').checked,
+    rain: parseFloat(document.getElementById('pref-rain').value) ?? 5,
+    enWaves: document.getElementById('en-waves').checked,
+    waves: parseFloat(document.getElementById('pref-waves').value) ?? 1.2,
+    showHidden: current.showHidden
   };
+}
+
+async function handlePrefsChange(shouldRefetch = false) {
+  const prefs = readPrefsFromDom();
   localStorage.setItem('radar_prefs', JSON.stringify(prefs));
+  if (shouldRefetch && document.getElementById('tab-radar').classList.contains('active')) {
+    await fetchWeatherForActiveTag();
+  } else {
+    renderRadarList();
+  }
+}
+
+async function toggleHiddenFilter() {
+  const prefs = loadPrefs();
+  prefs.showHidden = !prefs.showHidden;
+  localStorage.setItem('radar_prefs', JSON.stringify(prefs));
+  syncHiddenFilterButton(prefs.showHidden);
   renderRadarList();
 }
 
@@ -162,13 +230,17 @@ function createNewTag() {
   const tags = getSavedTags();
   if (!tags.includes(clean)) {
     tags.push(clean);
-    localStorage.setItem('radar_tags', JSON.stringify(tags));
+    localStorage.setItem('radar_tags', JSON.stringify(mergedSafe(tags)));
   }
 
   activeTag = clean;
   renderTags();
   document.getElementById('new-place-tag').value = clean;
   fetchWeatherForActiveTag();
+}
+
+function mergedSafe(arr) {
+  return [...new Set(arr)];
 }
 
 function formatTagLabel(tag) {
@@ -186,16 +258,29 @@ function bindEvents() {
   });
 
   document.getElementById('btn-clear-car').addEventListener('click', clearCarSpot);
-  document.getElementById('car-photo-input').addEventListener('change', handlePhoto);
-  document.getElementById('btn-record').addEventListener('click', toggleRecording);
+  document.getElementById('car-saved-note').addEventListener('input', handleSavedNoteEdit);
+  document.getElementById('car-edit-photo-input').addEventListener('change', handleSavedPhotoEdit);
+  document.getElementById('btn-remove-saved-photo').addEventListener('click', removeSavedPhoto);
+  document.getElementById('btn-edit-record').addEventListener('click', toggleSavedRecording);
+  document.getElementById('btn-remove-saved-audio').addEventListener('click', removeSavedAudio);
+
+  document.getElementById('car-photo-input').addEventListener('change', handleDraftPhoto);
+  document.getElementById('btn-record').addEventListener('click', toggleDraftRecording);
   document.getElementById('btn-save-car').addEventListener('click', saveCarSpot);
 
   document.getElementById('btn-add-tag').addEventListener('click', createNewTag);
+  document.getElementById('btn-toggle-hidden').addEventListener('click', toggleHiddenFilter);
   document.getElementById('btn-toggle-prefs').addEventListener('click', togglePrefs);
-  document.getElementById('pref-wind').addEventListener('input', handlePrefsChange);
-  document.getElementById('pref-rain').addEventListener('input', handlePrefsChange);
-  document.getElementById('pref-temp').addEventListener('input', handlePrefsChange);
-  document.getElementById('pref-show-hidden').addEventListener('change', handlePrefsChange);
+
+  // Checkboxes richiedono eventuale refresh API se cambia l'insieme dei parametri richiesti
+  ['en-temp-min', 'en-temp-max', 'en-wind', 'en-rain', 'en-waves'].forEach((id) => {
+    document.getElementById(id).addEventListener('change', () => handlePrefsChange(true));
+  });
+
+  // Valori numerici aggiornano subito la valutazione
+  ['pref-temp-min', 'pref-temp-max', 'pref-wind', 'pref-rain', 'pref-waves'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', () => handlePrefsChange(false));
+  });
 
   const queryInput = document.getElementById('new-place-query');
   queryInput.addEventListener('input', handlePlaceAutocomplete);
@@ -211,7 +296,7 @@ function bindEvents() {
   document.getElementById('btn-add-current').addEventListener('click', addCurrentApproxPlace);
 }
 
-/* --- BOOT ISTANTANEO AUTO --- */
+/* --- SCHEDA AUTO (ZERO RETE ALL'AVVIO) --- */
 async function initCarView() {
   const spot = await loadSpotRecord();
   if (!spot) return showEmptyCar();
@@ -226,24 +311,34 @@ async function initCarView() {
 
   const timeStr = new Date(spot.timestamp).toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
   document.getElementById('car-meta').textContent = `Salvata alle ${timeStr} • Precisione ±${Math.round(spot.accuracy || 10)}m`;
-  document.getElementById('car-note-display').textContent = spot.note || '';
+
+  const savedNoteInput = document.getElementById('car-saved-note');
+  if (document.activeElement !== savedNoteInput) {
+    savedNoteInput.value = spot.note || '';
+  }
 
   const img = document.getElementById('car-photo-display');
+  const btnRemovePhoto = document.getElementById('btn-remove-saved-photo');
   if (spot.photo) {
     img.src = spot.photo;
     img.classList.remove('hidden');
+    btnRemovePhoto.classList.remove('hidden');
   } else {
     img.classList.add('hidden');
     img.removeAttribute('src');
+    btnRemovePhoto.classList.add('hidden');
   }
 
   const aud = document.getElementById('car-audio-display');
+  const btnRemoveAudio = document.getElementById('btn-remove-saved-audio');
   if (spot.audio) {
     aud.src = spot.audio;
     aud.classList.remove('hidden');
+    btnRemoveAudio.classList.remove('hidden');
   } else {
     aud.classList.add('hidden');
     aud.removeAttribute('src');
+    btnRemoveAudio.classList.add('hidden');
   }
 
   document.getElementById('car-maps-link').href = `https://www.google.com/maps/search/?api=1&query=${spot.lat},${spot.lng}`;
@@ -266,14 +361,19 @@ async function clearCarSpot() {
   document.getElementById('draft-audio').removeAttribute('src');
   setStatus('media-status', '');
   setStatus('gps-status', '');
+  setStatus('saved-note-status', '');
+  setStatus('saved-media-status', '');
   showEmptyCar();
 }
 
-function handlePhoto(e) {
-  const file = e.target.files && e.target.files[0];
-  if (!file) return;
+async function handleSavedNoteEdit(e) {
+  if (!currentSpotCache) return;
+  const updated = { ...currentSpotCache, note: e.target.value };
+  await saveSpotRecord(updated);
+  setStatus('saved-note-status', 'Nota aggiornata');
+}
 
-  setStatus('media-status', 'Compressione foto in corso...');
+function compressImageFile(file, onDone, onError) {
   const reader = new FileReader();
   reader.onload = (ev) => {
     const img = new Image();
@@ -284,18 +384,60 @@ function handlePhoto(e) {
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
       canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      onDone(canvas.toDataURL('image/jpeg', 0.7));
+    };
+    img.onerror = () => onError('Impossibile leggere la foto.');
+    img.src = ev.target.result;
+  };
+  reader.onerror = () => onError('Errore caricamento file immagine.');
+  reader.readAsDataURL(file);
+}
 
-      draftPhotoBase64 = canvas.toDataURL('image/jpeg', 0.7);
+function handleDraftPhoto(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  setStatus('media-status', 'Compressione foto...');
+  compressImageFile(
+    file,
+    (dataUrl) => {
+      draftPhotoBase64 = dataUrl;
       const preview = document.getElementById('draft-photo');
       preview.src = draftPhotoBase64;
       preview.classList.remove('hidden');
-      setStatus('media-status', 'Foto pronta per il salvataggio.');
-    };
-    img.onerror = () => setStatus('media-status', 'Impossibile leggere la foto.', true);
-    img.src = ev.target.result;
-  };
-  reader.onerror = () => setStatus('media-status', 'Errore caricamento file immagine.', true);
-  reader.readAsDataURL(file);
+      setStatus('media-status', 'Foto pronta.');
+    },
+    (errMsg) => setStatus('media-status', errMsg, true)
+  );
+}
+
+function handleSavedPhotoEdit(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file || !currentSpotCache) return;
+  setStatus('saved-media-status', 'Aggiornamento foto...');
+  compressImageFile(
+    file,
+    async (dataUrl) => {
+      await saveSpotRecord({ ...currentSpotCache, photo: dataUrl });
+      e.target.value = '';
+      await initCarView();
+      setStatus('saved-media-status', 'Foto salvata.');
+    },
+    (errMsg) => setStatus('saved-media-status', errMsg, true)
+  );
+}
+
+async function removeSavedPhoto() {
+  if (!currentSpotCache) return;
+  await saveSpotRecord({ ...currentSpotCache, photo: null });
+  await initCarView();
+  setStatus('saved-media-status', 'Foto rimossa.');
+}
+
+async function removeSavedAudio() {
+  if (!currentSpotCache) return;
+  await saveSpotRecord({ ...currentSpotCache, audio: null });
+  await initCarView();
+  setStatus('saved-media-status', 'Nota vocale rimossa.');
 }
 
 function pickSupportedAudioMimeType() {
@@ -311,59 +453,97 @@ function pickSupportedAudioMimeType() {
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) || '';
 }
 
-async function toggleRecording() {
-  const btn = document.getElementById('btn-record');
-
-  if (mediaRecorder && mediaRecorder.state === 'recording') {
-    mediaRecorder.stop();
-    btn.textContent = 'Nota Vocale';
-    btn.classList.remove('btn-recording');
-    return;
-  }
-
+async function startAudioRecorder(onFinished, statusTargetId, btnEl, idleText, stopText) {
   if (!window.isSecureContext && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
-    setStatus('media-status', 'Il microfono richiede HTTPS o localhost.', true);
-    return;
+    setStatus(statusTargetId, 'Il microfono richiede HTTPS o localhost.', true);
+    return null;
   }
-
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
-    setStatus('media-status', 'Registrazione vocale non supportata su questo browser.', true);
-    return;
+    setStatus(statusTargetId, 'Registrazione vocale non supportata su questo browser.', true);
+    return null;
   }
 
   try {
-    setStatus('media-status', 'Richiesta accesso microfono...');
+    setStatus(statusTargetId, 'Richiesta accesso microfono...');
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const mimeType = pickSupportedAudioMimeType();
+    const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    const chunks = [];
 
-    mediaRecorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-    audioChunks = [];
-
-    mediaRecorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) audioChunks.push(e.data);
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
     };
 
-    mediaRecorder.onstop = () => {
-      const finalMime = mediaRecorder.mimeType || mimeType || 'audio/mp4';
-      const blob = new Blob(audioChunks, { type: finalMime });
+    recorder.onstop = () => {
+      const finalMime = recorder.mimeType || mimeType || 'audio/mp4';
+      const blob = new Blob(chunks, { type: finalMime });
       const reader = new FileReader();
       reader.onloadend = () => {
-        draftAudioBase64 = reader.result;
-        const aud = document.getElementById('draft-audio');
-        aud.src = draftAudioBase64;
-        aud.classList.remove('hidden');
-        setStatus('media-status', 'Nota vocale registrata e pronta.');
+        onFinished(reader.result);
       };
       reader.readAsDataURL(blob);
       stream.getTracks().forEach((t) => t.stop());
+      btnEl.textContent = idleText;
+      btnEl.classList.remove('btn-recording');
     };
 
-    mediaRecorder.start();
-    btn.textContent = 'Ferma Audio';
-    btn.classList.add('btn-recording');
-    setStatus('media-status', 'Registrazione in corso...');
+    recorder.start();
+    btnEl.textContent = stopText;
+    btnEl.classList.add('btn-recording');
+    setStatus(statusTargetId, 'Registrazione in corso...');
+    return { recorder, chunks };
   } catch (err) {
-    setStatus('media-status', `Microfono non disponibile: ${err.message || 'permesso negato'}`, true);
+    setStatus(statusTargetId, `Microfono non disponibile: ${err.message || 'permesso negato'}`, true);
+    return null;
+  }
+}
+
+async function toggleDraftRecording() {
+  const btn = document.getElementById('btn-record');
+  if (draftRecorder && draftRecorder.state === 'recording') {
+    draftRecorder.stop();
+    return;
+  }
+  const res = await startAudioRecorder(
+    (dataUrl) => {
+      draftAudioBase64 = dataUrl;
+      const aud = document.getElementById('draft-audio');
+      aud.src = draftAudioBase64;
+      aud.classList.remove('hidden');
+      setStatus('media-status', 'Nota vocale pronta.');
+    },
+    'media-status',
+    btn,
+    'Nota Vocale',
+    'Ferma Audio'
+  );
+  if (res) {
+    draftRecorder = res.recorder;
+    draftAudioChunks = res.chunks;
+  }
+}
+
+async function toggleSavedRecording() {
+  const btn = document.getElementById('btn-edit-record');
+  if (editRecorder && editRecorder.state === 'recording') {
+    editRecorder.stop();
+    return;
+  }
+  const res = await startAudioRecorder(
+    async (dataUrl) => {
+      if (!currentSpotCache) return;
+      await saveSpotRecord({ ...currentSpotCache, audio: dataUrl });
+      await initCarView();
+      setStatus('saved-media-status', 'Nota vocale aggiornata.');
+    },
+    'saved-media-status',
+    btn,
+    'Nota Vocale',
+    'Ferma Audio'
+  );
+  if (res) {
+    editRecorder = res.recorder;
+    editAudioChunks = res.chunks;
   }
 }
 
@@ -372,7 +552,6 @@ function saveCarSpot() {
     setStatus('gps-status', 'La geolocalizzazione richiede HTTPS o localhost.', true);
     return;
   }
-
   if (!navigator.geolocation) {
     setStatus('gps-status', 'Geolocalizzazione non supportata dal dispositivo.', true);
     return;
@@ -461,6 +640,13 @@ function getReferenceJanuaryRange() {
   };
 }
 
+function describeRainCondition(mm) {
+  if (mm <= 0.2) return 'Soleggiato';
+  if (mm <= 3.5) return 'Nuvoloso';
+  if (mm <= 15) return 'Pioggia';
+  return 'Temporale';
+}
+
 /* --- SCHEDA VACANZE (ON-DEMAND) --- */
 function switchTab(tab) {
   document.querySelectorAll('#main-nav button').forEach((b) => {
@@ -499,7 +685,6 @@ function renderTags() {
     bar.appendChild(btn);
   });
 
-  // Aggiorna anche la select di destinazione nell'aggiunta meta
   const select = document.getElementById('new-place-tag');
   const prevValue = select.value;
   select.innerHTML = '';
@@ -509,11 +694,7 @@ function renderTags() {
     opt.textContent = formatTagLabel(t);
     select.appendChild(opt);
   });
-  if (tags.includes(prevValue)) {
-    select.value = prevValue;
-  } else {
-    select.value = activeTag;
-  }
+  select.value = tags.includes(prevValue) ? prevValue : activeTag;
 }
 
 function selectTag(tag) {
@@ -534,199 +715,294 @@ function deletePlace(placeId) {
   renderRadarList();
 }
 
-/* --- VALUTAZIONE A 3 FASCE: OTTIMA / BUONA / SCARTATA --- */
-function evaluatePlaceWeather(item, prefs, isMonthly) {
-  const maxWind = prefs.wind;
-  const maxRain = isMonthly ? Math.max(prefs.rain, 45) : prefs.rain;
-  const minTemp = prefs.temp;
-
-  // Soglie piene -> OTTIMA
-  const strictOk =
-    item.rainMetric <= maxRain &&
-    item.windMetric <= maxWind &&
-    item.tempMetric >= minTemp;
-
-  if (strictOk) {
-    return { status: 'OTTIMA', badgeClass: 'badge-ok', visibleByDefault: true };
-  }
-
-  // Margine borderline -> BUONA
-  const windBorderline = item.windMetric <= maxWind * 1.25 + 3;
-  const rainBorderline = isMonthly
-    ? item.rainMetric <= maxRain + 25
-    : item.rainMetric <= maxRain + 3;
-  const tempBorderline = item.tempMetric >= minTemp - 2.5;
-
-  if (windBorderline && rainBorderline && tempBorderline) {
-    return { status: 'BUONA', badgeClass: 'badge-good', visibleByDefault: true };
-  }
-
-  return { status: 'SCARTATA', badgeClass: 'badge-no', visibleByDefault: false };
+function buildForecastParams(prefs) {
+  const dailyVars = [];
+  if (prefs.enTempMin || prefs.enTempMax) dailyVars.push('temperature_2m_max');
+  if (prefs.enWind) dailyVars.push('wind_speed_10m_max');
+  if (prefs.enRain) dailyVars.push('precipitation_sum');
+  if (!dailyVars.length) dailyVars.push('temperature_2m_max');
+  return dailyVars.join(',');
 }
 
 async function fetchWeatherForActiveTag() {
   const places = getPlaces().filter((p) => p.tag === activeTag);
+  const prefs = readPrefsFromDom();
   const container = document.getElementById('radar-results');
   container.innerHTML = '';
 
   if (!places.length) {
-    setStatus('radar-status', `Nessuna meta salvata per #${activeTag}. Aggiungine una qui sotto.`);
+    setStatus('radar-status', `Nessuna meta salvata per #${activeTag}.`);
     return;
   }
 
   let usedOfflineFallback = false;
+  const dailyParam = buildForecastParams(prefs);
+  const isJanuary = activeTag === 'gennaio';
+  const jan = isJanuary ? getReferenceJanuaryRange() : null;
+  const wk = !isJanuary ? getNextWeekendDates() : null;
+
+  setStatus(
+    'radar-status',
+    isJanuary
+      ? `Analisi clima Gennaio (${jan.year}) per ${places.length} mete...`
+      : `Controllo weekend (${wk.label}) per ${places.length} mete...`
+  );
 
   try {
-    if (activeTag === 'gennaio') {
-      const jan = getReferenceJanuaryRange();
-      setStatus('radar-status', `Analisi clima storico di Gennaio (${jan.year}) per ${places.length} mete...`);
+    lastWeatherCache = await Promise.all(
+      places.map(async (p) => {
+        const baseUrl = isJanuary
+          ? `https://archive-api.open-meteo.com/v1/archive?latitude=${p.lat}&longitude=${p.lng}&start_date=${jan.startDate}&end_date=${jan.endDate}&daily=${dailyParam}&timezone=auto`
+          : `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lng}&daily=${dailyParam}&forecast_days=14&timezone=auto`;
 
-      lastWeatherCache = await Promise.all(
-        places.map(async (p) => {
-          const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${p.lat}&longitude=${p.lng}&start_date=${jan.startDate}&end_date=${jan.endDate}&daily=temperature_2m_max,precipitation_sum,wind_speed_10m_max&timezone=auto`;
-          const res = await fetch(url);
-          if (!res.ok) throw new Error('Network error');
-          const data = await res.json();
-          if (data.offline || !data.daily) {
-            usedOfflineFallback = true;
-            return { ...p, unavailable: true };
-          }
+        const res = await fetch(baseUrl);
+        if (!res.ok) throw new Error('Network error');
+        const data = await res.json();
+        if (data.offline || !data.daily) {
+          usedOfflineFallback = true;
+          return { ...p, unavailable: true };
+        }
 
-          const temps = data.daily.temperature_2m_max;
-          const rains = data.daily.precipitation_sum;
-          const winds = data.daily.wind_speed_10m_max;
-
-          const avgMaxTemp = temps.reduce((a, b) => a + b, 0) / temps.length;
-          const totalRain = rains.reduce((a, b) => a + b, 0);
-          const avgMaxWind = winds.reduce((a, b) => a + b, 0) / winds.length;
-
-          return {
-            ...p,
-            tempMetric: avgMaxTemp,
-            rainMetric: totalRain,
-            windMetric: avgMaxWind,
-            summary: `Media max ${avgMaxTemp.toFixed(1)}°C • Pioggia mese ${Math.round(totalRain)}mm • Vento ${Math.round(avgMaxWind)} km/h`
-          };
-        })
-      );
-
-      setStatus(
-        'radar-status',
-        usedOfflineFallback
-          ? 'Offline: dati storici di Gennaio parziali o assenti in cache.'
-          : `Clima storico Gennaio (${jan.year}) per #gennaio:`
-      );
-    } else {
-      const wk = getNextWeekendDates();
-      setStatus('radar-status', `Controllo weekend (${wk.label}) per ${places.length} mete...`);
-
-      lastWeatherCache = await Promise.all(
-        places.map(async (p) => {
-          const url = `https://api.open-meteo.com/v1/forecast?latitude=${p.lat}&longitude=${p.lng}&daily=temperature_2m_max,precipitation_sum,wind_speed_10m_max&forecast_days=14&timezone=auto`;
-          const res = await fetch(url);
-          if (!res.ok) throw new Error('Network error');
-          const data = await res.json();
-          if (data.offline || !data.daily) {
-            usedOfflineFallback = true;
-            return { ...p, unavailable: true };
-          }
-
-          const indices = data.daily.time
+        let indices = [];
+        if (isJanuary) {
+          indices = data.daily.time.map((_, idx) => idx);
+        } else {
+          indices = data.daily.time
             .map((d, idx) => (d === wk.satStr || d === wk.sunStr ? idx : -1))
             .filter((idx) => idx !== -1);
-
           if (!indices.length) {
-            return {
-              ...p,
-              unavailable: true,
-              reason: 'Weekend fuori orizzonte previsionale'
-            };
+            return { ...p, unavailable: true, reason: 'Weekend fuori orizzonte' };
           }
+        }
 
-          const wkTemps = indices.map((i) => data.daily.temperature_2m_max[i]);
-          const wkRains = indices.map((i) => data.daily.precipitation_sum[i]);
-          const wkWinds = indices.map((i) => data.daily.wind_speed_10m_max[i]);
+        const metrics = {};
+        if (data.daily.temperature_2m_max) {
+          const vals = indices.map((i) => data.daily.temperature_2m_max[i]).filter((v) => v != null);
+          metrics.tempMax = isJanuary
+            ? vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length)
+            : Math.max(...vals);
+        }
+        if (data.daily.wind_speed_10m_max) {
+          const vals = indices.map((i) => data.daily.wind_speed_10m_max[i]).filter((v) => v != null);
+          metrics.wind = isJanuary
+            ? vals.reduce((a, b) => a + b, 0) / Math.max(1, vals.length)
+            : Math.max(...vals);
+        }
+        if (data.daily.precipitation_sum) {
+          const vals = indices.map((i) => data.daily.precipitation_sum[i]).filter((v) => v != null);
+          metrics.rain = vals.reduce((a, b) => a + b, 0);
+        }
 
-          const maxTemp = Math.max(...wkTemps);
-          const totalRain = wkRains.reduce((a, b) => a + b, 0);
-          const maxWind = Math.max(...wkWinds);
+        // Onde interrogata solo se attiva nelle soglie
+        if (prefs.enWaves) {
+          try {
+            const marineUrl = isJanuary
+              ? `https://marine-api.open-meteo.com/v1/marine?latitude=${p.lat}&longitude=${p.lng}&start_date=${jan.startDate}&end_date=${jan.endDate}&daily=wave_height_max&timezone=auto`
+              : `https://marine-api.open-meteo.com/v1/marine?latitude=${p.lat}&longitude=${p.lng}&daily=wave_height_max&forecast_days=14&timezone=auto`;
+            const mRes = await fetch(marineUrl);
+            if (mRes.ok) {
+              const mData = await mRes.json();
+              if (mData && mData.daily && Array.isArray(mData.daily.wave_height_max)) {
+                const wIndices = isJanuary
+                  ? mData.daily.time.map((_, idx) => idx)
+                  : mData.daily.time
+                      .map((d, idx) => (d === wk.satStr || d === wk.sunStr ? idx : -1))
+                      .filter((idx) => idx !== -1);
+                const wVals = wIndices
+                  .map((i) => mData.daily.wave_height_max[i])
+                  .filter((v) => v != null);
+                if (wVals.length) {
+                  metrics.waves = isJanuary
+                    ? wVals.reduce((a, b) => a + b, 0) / wVals.length
+                    : Math.max(...wVals);
+                }
+              }
+            }
+          } catch {
+            // Nessuna onda disponibile (es. località interna)
+          }
+        }
 
-          return {
-            ...p,
-            tempMetric: maxTemp,
-            rainMetric: totalRain,
-            windMetric: maxWind,
-            summary: `Max ${maxTemp.toFixed(1)}°C • Pioggia ${totalRain.toFixed(1)}mm • Vento ${Math.round(maxWind)} km/h`
-          };
-        })
-      );
+        return { ...p, metrics, isJanuary };
+      })
+    );
 
-      setStatus(
-        'radar-status',
-        usedOfflineFallback
-          ? `Offline: alcune previsioni per #${activeTag} non sono in cache.`
-          : `Previsioni weekend (${wk.label}) per #${activeTag}:`
-      );
-    }
-
+    setStatus(
+      'radar-status',
+      usedOfflineFallback
+        ? `Offline: alcuni dati per #${activeTag} non sono in cache.`
+        : isJanuary
+          ? `Clima Gennaio (${jan.year}) • #gennaio:`
+          : `Weekend ${wk.label} • #${activeTag}:`
+    );
     renderRadarList();
   } catch {
     setStatus('radar-status', 'Connessione assente: impossibile aggiornare il radar.', true);
   }
 }
 
-function renderRadarList() {
-  const prefs = loadPrefs();
-  const showHidden = prefs.showHidden === 'yes';
-  const isMonthly = activeTag === 'gennaio';
+function evaluateMetrics(metrics, prefs) {
+  if (!metrics) {
+    return { label: 'N/D', badgeClass: 'badge-red', isOptimal: false, isRejected: true };
+  }
 
+  const issues = [];
+
+  if (prefs.enTempMin && metrics.tempMax != null) {
+    const diff = prefs.tempMin - metrics.tempMax; // >0 se sotto soglia
+    const ratio = diff / Math.max(5, Math.abs(prefs.tempMin));
+    if (diff > 0) {
+      issues.push({ code: 'FREDDO', severity: ratio, strictMargin: false });
+    } else if (diff > -2.5) {
+      issues.push({ code: 'FREDDO', severity: -0.1, strictMargin: true });
+    }
+  }
+
+  if (prefs.enTempMax && metrics.tempMax != null) {
+    const diff = metrics.tempMax - prefs.tempMax; // >0 se sopra soglia
+    const ratio = diff / Math.max(5, prefs.tempMax);
+    if (diff > 0) {
+      issues.push({ code: 'CALDO', severity: ratio, strictMargin: false });
+    } else if (diff > -2.5) {
+      issues.push({ code: 'CALDO', severity: -0.1, strictMargin: true });
+    }
+  }
+
+  if (prefs.enWind && metrics.wind != null) {
+    const diff = metrics.wind - prefs.wind;
+    const ratio = diff / Math.max(10, prefs.wind);
+    if (diff > 0) {
+      issues.push({ code: 'VENTO', severity: ratio, strictMargin: false });
+    } else if (diff > -4) {
+      issues.push({ code: 'VENTO', severity: -0.1, strictMargin: true });
+    }
+  }
+
+  if (prefs.enRain && metrics.rain != null) {
+    const refRain = Math.max(2, prefs.rain);
+    const diff = metrics.rain - prefs.rain;
+    const ratio = diff / refRain;
+    if (diff > 0) {
+      issues.push({ code: 'PIOGGIA', severity: ratio, strictMargin: false });
+    } else if (diff > -1.5) {
+      issues.push({ code: 'PIOGGIA', severity: -0.1, strictMargin: true });
+    }
+  }
+
+  if (prefs.enWaves && metrics.waves != null) {
+    const diff = metrics.waves - prefs.waves;
+    const ratio = diff / Math.max(0.4, prefs.waves);
+    if (diff > 0) {
+      issues.push({ code: 'ONDE', severity: ratio, strictMargin: false });
+    } else if (diff > -0.25) {
+      issues.push({ code: 'ONDE', severity: -0.1, strictMargin: true });
+    }
+  }
+
+  if (!issues.length) {
+    return { label: 'OTTIMA', badgeClass: 'badge-ok', isOptimal: true, isRejected: false };
+  }
+
+  issues.sort((a, b) => b.severity - a.severity);
+  const worst = issues[0];
+
+  if (worst.strictMargin) {
+    return { label: worst.code, badgeClass: 'badge-yellow', isOptimal: false, isRejected: false };
+  }
+  if (worst.severity <= 0.25) {
+    return { label: worst.code, badgeClass: 'badge-yellow', isOptimal: false, isRejected: false };
+  }
+  if (worst.severity <= 0.6) {
+    return { label: worst.code, badgeClass: 'badge-orange', isOptimal: false, isRejected: false };
+  }
+  return { label: worst.code, badgeClass: 'badge-red', isOptimal: false, isRejected: true };
+}
+
+function buildDetailCells(item, prefs, verdictHtml) {
+  const cells = [];
+  const m = item.metrics || {};
+
+  if ((prefs.enTempMin || prefs.enTempMax) && m.tempMax != null) {
+    cells.push(`<div class="grid-cell">Temp <strong>${m.tempMax.toFixed(1)}°C</strong></div>`);
+  }
+  if (prefs.enWind && m.wind != null) {
+    cells.push(`<div class="grid-cell">Vento <strong>${Math.round(m.wind)} km/h</strong></div>`);
+  }
+  if (prefs.enRain && m.rain != null) {
+    const cond = describeRainCondition(m.rain);
+    cells.push(`<div class="grid-cell">${cond} <strong>${m.rain.toFixed(1)}mm</strong></div>`);
+  }
+  if (prefs.enWaves && m.waves != null) {
+    cells.push(`<div class="grid-cell">Onde <strong>${m.waves.toFixed(1)}m</strong></div>`);
+  }
+
+  // Riempi le celle fino alla penultima della riga corrente, poi metti il giudizio nell'ultima cella in basso a destra
+  const remainder = cells.length % 3;
+  if (remainder === 2) {
+    cells.push(`<div class="grid-cell"></div>`);
+    cells.push(`<div class="grid-cell"></div>`);
+    cells.push(`<div class="grid-cell"></div>`);
+  } else if (remainder === 0 && cells.length > 0) {
+    cells.push(`<div class="grid-cell"></div>`);
+    cells.push(`<div class="grid-cell"></div>`);
+  } else if (remainder === 1) {
+    cells.push(`<div class="grid-cell"></div>`);
+  }
+
+  cells.push(`<div class="grid-cell verdict-cell">${verdictHtml}</div>`);
+  return cells.join('');
+}
+
+function renderRadarList() {
+  const prefs = readPrefsFromDom();
   const container = document.getElementById('radar-results');
   container.innerHTML = '';
 
-  let shownCount = 0;
+  let shown = 0;
 
   lastWeatherCache.forEach((item) => {
     if (item.unavailable) {
-      shownCount++;
-      const div = document.createElement('div');
-      div.className = 'place-item';
-      div.innerHTML = `
-        <div>
-          <strong>${item.name}</strong>
-          <div class="muted" style="font-size:0.82rem; margin-top:2px;">${item.reason || 'Dato non disponibile offline'}</div>
-        </div>
-        <div class="place-actions">
-          <span class="badge badge-no">N/D</span>
+      shown++;
+      const card = document.createElement('div');
+      card.className = 'place-card';
+      card.innerHTML = `
+        <div class="place-top">
+          <span class="place-title">${item.name}</span>
           <button type="button" class="btn-del-place" title="Rimuovi meta">✕</button>
         </div>
+        <div class="place-grid">
+          <div class="grid-cell">${item.reason || 'Non disponibile offline'}</div>
+          <div class="grid-cell"></div>
+          <div class="grid-cell verdict-cell"><span class="badge badge-red">N/D</span></div>
+        </div>
       `;
-      div.querySelector('.btn-del-place').addEventListener('click', () => deletePlace(item.id));
-      container.appendChild(div);
+      card.querySelector('.btn-del-place').addEventListener('click', () => deletePlace(item.id));
+      container.appendChild(card);
       return;
     }
 
-    const evalRes = evaluatePlaceWeather(item, prefs, isMonthly);
-    if (!evalRes.visibleByDefault && !showHidden) return;
+    const ev = evaluateMetrics(item.metrics, prefs);
+    if (ev.isRejected && !prefs.showHidden) return;
 
-    shownCount++;
-    const div = document.createElement('div');
-    div.className = 'place-item';
-    div.innerHTML = `
-      <div>
-        <strong>${item.name}</strong>
-        <div class="muted" style="font-size:0.82rem; margin-top:2px;">${item.summary}</div>
-      </div>
-      <div class="place-actions">
-        <span class="badge ${evalRes.badgeClass}">${evalRes.status}</span>
+    shown++;
+    const verdictHtml = `<span class="badge ${ev.badgeClass}">${ev.label}</span>`;
+    const gridHtml = buildDetailCells(item, prefs, verdictHtml);
+
+    const card = document.createElement('div');
+    card.className = 'place-card';
+    card.innerHTML = `
+      <div class="place-top">
+        <span class="place-title">${item.name}</span>
         <button type="button" class="btn-del-place" title="Rimuovi meta">✕</button>
       </div>
+      <div class="place-grid">${gridHtml}</div>
     `;
-    div.querySelector('.btn-del-place').addEventListener('click', () => deletePlace(item.id));
-    container.appendChild(div);
+    card.querySelector('.btn-del-place').addEventListener('click', () => deletePlace(item.id));
+    container.appendChild(card);
   });
 
-  if (lastWeatherCache.length > 0 && shownCount === 0) {
-    container.innerHTML = `<p class="muted" style="margin-top:10px;">Nessuna meta rientra nelle soglie attuali (attiva "Mostra anche scartate" in Soglie per vederle).</p>`;
+  if (lastWeatherCache.length > 0 && shown === 0) {
+    container.innerHTML = `<p class="muted" style="margin-top:8px;">Nessuna meta rientra nelle soglie (usa il filtro <strong>Nascoste</strong> in alto per vederle tutte).</p>`;
   }
 }
 
@@ -809,7 +1085,7 @@ async function addPlaceByName() {
     );
     const data = await res.json();
     if (!data.results || !data.results.length) {
-      setStatus('add-place-status', 'Luogo non trovato. Prova a selezionarlo dai suggerimenti.', true);
+      setStatus('add-place-status', 'Luogo non trovato. Sceglilo dai suggerimenti.', true);
       return;
     }
     const loc = data.results[0];
