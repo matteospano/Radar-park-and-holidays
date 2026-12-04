@@ -9,6 +9,10 @@ let audioChunks = [];
 
 let activeTag = 'weekend';
 let lastWeatherCache = [];
+let selectedSuggestion = null;
+let searchDebounceTimer = null;
+
+const DEFAULT_TAGS = ['weekend', 'gennaio'];
 
 const DEFAULT_PLACES = [
   { id: '1', name: 'Bardonecchia', lat: 45.078, lng: 6.703, tag: 'weekend' },
@@ -17,6 +21,13 @@ const DEFAULT_PLACES = [
   { id: '4', name: 'Sharm el-Sheikh', lat: 27.915, lng: 34.330, tag: 'gennaio' },
   { id: '5', name: 'Mosca', lat: 55.755, lng: 37.617, tag: 'gennaio' }
 ];
+
+const DEFAULT_PREFS = {
+  wind: 25,
+  rain: 5,
+  temp: 5,
+  showHidden: 'no'
+};
 
 /* --- SERVICE WORKER --- */
 if ('serviceWorker' in navigator) {
@@ -70,7 +81,7 @@ async function loadSpotRecord() {
     });
     if (record) return record;
   } catch {
-    // Fallback su localStorage
+    // Fallback
   }
 
   const raw = localStorage.getItem('park_spot_fallback');
@@ -88,7 +99,7 @@ async function deleteSpotRecord() {
       tx.onerror = () => reject(tx.error);
     });
   } catch {
-    // Ignora se non presente
+    // Ignora
   }
 }
 
@@ -97,6 +108,73 @@ function setStatus(elId, message, isError = false) {
   if (!el) return;
   el.textContent = message;
   el.classList.toggle('err', isError);
+}
+
+/* --- PREFERENZE SOGLIE PERSISTENTI --- */
+function loadPrefs() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('radar_prefs'));
+    return { ...DEFAULT_PREFS, ...(saved || {}) };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function applyPrefsToInputs() {
+  const prefs = loadPrefs();
+  document.getElementById('pref-wind').value = prefs.wind;
+  document.getElementById('pref-rain').value = prefs.rain;
+  document.getElementById('pref-temp').value = prefs.temp;
+  document.getElementById('pref-show-hidden').value = prefs.showHidden;
+}
+
+function handlePrefsChange() {
+  const prefs = {
+    wind: parseFloat(document.getElementById('pref-wind').value) || 0,
+    rain: parseFloat(document.getElementById('pref-rain').value) || 0,
+    temp: parseFloat(document.getElementById('pref-temp').value) ?? -20,
+    showHidden: document.getElementById('pref-show-hidden').value
+  };
+  localStorage.setItem('radar_prefs', JSON.stringify(prefs));
+  renderRadarList();
+}
+
+/* --- TAG PERSONALIZZATI IN MEMORIA --- */
+function getSavedTags() {
+  const places = getPlaces();
+  let stored = [];
+  try {
+    stored = JSON.parse(localStorage.getItem('radar_tags')) || [];
+  } catch {
+    stored = [];
+  }
+  const merged = [...new Set([...DEFAULT_TAGS, ...stored, ...places.map((p) => p.tag)])];
+  localStorage.setItem('radar_tags', JSON.stringify(merged));
+  return merged;
+}
+
+function createNewTag() {
+  const raw = prompt('Nome del nuovo tag (es. mare, neve, ponte, agosto):');
+  if (!raw) return;
+  const clean = raw.trim().toLowerCase().replace(/^#+/, '').replace(/\s+/g, '-');
+  if (!clean) return;
+
+  const tags = getSavedTags();
+  if (!tags.includes(clean)) {
+    tags.push(clean);
+    localStorage.setItem('radar_tags', JSON.stringify(tags));
+  }
+
+  activeTag = clean;
+  renderTags();
+  document.getElementById('new-place-tag').value = clean;
+  fetchWeatherForActiveTag();
+}
+
+function formatTagLabel(tag) {
+  if (tag === 'weekend') return 'Prossimo Weekend';
+  if (tag === 'gennaio') return 'Mese di Gennaio';
+  return `#${tag}`;
 }
 
 /* --- EVENT BINDING --- */
@@ -112,11 +190,22 @@ function bindEvents() {
   document.getElementById('btn-record').addEventListener('click', toggleRecording);
   document.getElementById('btn-save-car').addEventListener('click', saveCarSpot);
 
+  document.getElementById('btn-add-tag').addEventListener('click', createNewTag);
   document.getElementById('btn-toggle-prefs').addEventListener('click', togglePrefs);
-  document.getElementById('pref-wind').addEventListener('change', renderRadarList);
-  document.getElementById('pref-rain').addEventListener('change', renderRadarList);
-  document.getElementById('pref-temp').addEventListener('change', renderRadarList);
-  document.getElementById('pref-show-hidden').addEventListener('change', renderRadarList);
+  document.getElementById('pref-wind').addEventListener('input', handlePrefsChange);
+  document.getElementById('pref-rain').addEventListener('input', handlePrefsChange);
+  document.getElementById('pref-temp').addEventListener('input', handlePrefsChange);
+  document.getElementById('pref-show-hidden').addEventListener('change', handlePrefsChange);
+
+  const queryInput = document.getElementById('new-place-query');
+  queryInput.addEventListener('input', handlePlaceAutocomplete);
+  queryInput.addEventListener('focus', handlePlaceAutocomplete);
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.autocomplete-box')) {
+      hideSuggestions();
+    }
+  });
 
   document.getElementById('btn-add-by-name').addEventListener('click', addPlaceByName);
   document.getElementById('btn-add-current').addEventListener('click', addCurrentApproxPlace);
@@ -322,7 +411,6 @@ function saveCarSpot() {
   navigator.geolocation.getCurrentPosition(
     handleSuccess,
     () => {
-      // Fallback rapido con precisione standard se l'alta precisione va in timeout
       navigator.geolocation.getCurrentPosition(handleSuccess, handleError, {
         enableHighAccuracy: false,
         timeout: 12000,
@@ -383,6 +471,7 @@ function switchTab(tab) {
   });
 
   if (tab === 'radar') {
+    applyPrefsToInputs();
     renderTags();
     fetchWeatherForActiveTag();
   }
@@ -396,8 +485,7 @@ function getPlaces() {
 }
 
 function renderTags() {
-  const places = getPlaces();
-  const tags = [...new Set(['weekend', 'gennaio', ...places.map((p) => p.tag)])];
+  const tags = getSavedTags();
   if (!tags.includes(activeTag) && tags.length) activeTag = tags[0];
 
   const bar = document.getElementById('tag-bar');
@@ -410,16 +498,70 @@ function renderTags() {
     btn.addEventListener('click', () => selectTag(t));
     bar.appendChild(btn);
   });
+
+  // Aggiorna anche la select di destinazione nell'aggiunta meta
+  const select = document.getElementById('new-place-tag');
+  const prevValue = select.value;
+  select.innerHTML = '';
+  tags.forEach((t) => {
+    const opt = document.createElement('option');
+    opt.value = t;
+    opt.textContent = formatTagLabel(t);
+    select.appendChild(opt);
+  });
+  if (tags.includes(prevValue)) {
+    select.value = prevValue;
+  } else {
+    select.value = activeTag;
+  }
 }
 
 function selectTag(tag) {
   activeTag = tag;
   renderTags();
+  document.getElementById('new-place-tag').value = tag;
   fetchWeatherForActiveTag();
 }
 
 function togglePrefs() {
   document.getElementById('prefs-panel').classList.toggle('hidden');
+}
+
+function deletePlace(placeId) {
+  const places = getPlaces().filter((p) => p.id !== placeId);
+  localStorage.setItem('radar_places', JSON.stringify(places));
+  lastWeatherCache = lastWeatherCache.filter((item) => item.id !== placeId);
+  renderRadarList();
+}
+
+/* --- VALUTAZIONE A 3 FASCE: OTTIMA / BUONA / SCARTATA --- */
+function evaluatePlaceWeather(item, prefs, isMonthly) {
+  const maxWind = prefs.wind;
+  const maxRain = isMonthly ? Math.max(prefs.rain, 45) : prefs.rain;
+  const minTemp = prefs.temp;
+
+  // Soglie piene -> OTTIMA
+  const strictOk =
+    item.rainMetric <= maxRain &&
+    item.windMetric <= maxWind &&
+    item.tempMetric >= minTemp;
+
+  if (strictOk) {
+    return { status: 'OTTIMA', badgeClass: 'badge-ok', visibleByDefault: true };
+  }
+
+  // Margine borderline -> BUONA
+  const windBorderline = item.windMetric <= maxWind * 1.25 + 3;
+  const rainBorderline = isMonthly
+    ? item.rainMetric <= maxRain + 25
+    : item.rainMetric <= maxRain + 3;
+  const tempBorderline = item.tempMetric >= minTemp - 2.5;
+
+  if (windBorderline && rainBorderline && tempBorderline) {
+    return { status: 'BUONA', badgeClass: 'badge-good', visibleByDefault: true };
+  }
+
+  return { status: 'SCARTATA', badgeClass: 'badge-no', visibleByDefault: false };
 }
 
 async function fetchWeatherForActiveTag() {
@@ -428,7 +570,7 @@ async function fetchWeatherForActiveTag() {
   container.innerHTML = '';
 
   if (!places.length) {
-    setStatus('radar-status', `Nessuna meta salvata per #${activeTag}.`);
+    setStatus('radar-status', `Nessuna meta salvata per #${activeTag}. Aggiungine una qui sotto.`);
     return;
   }
 
@@ -534,18 +676,18 @@ async function fetchWeatherForActiveTag() {
 }
 
 function renderRadarList() {
-  const maxWind = parseFloat(document.getElementById('pref-wind').value) || 25;
-  const maxRain = activeTag === 'gennaio'
-    ? (parseFloat(document.getElementById('pref-rain').value) || 80)
-    : (parseFloat(document.getElementById('pref-rain').value) || 5);
-  const minTemp = parseFloat(document.getElementById('pref-temp').value) || -20;
-  const showHidden = document.getElementById('pref-show-hidden').value === 'yes';
+  const prefs = loadPrefs();
+  const showHidden = prefs.showHidden === 'yes';
+  const isMonthly = activeTag === 'gennaio';
 
   const container = document.getElementById('radar-results');
   container.innerHTML = '';
 
+  let shownCount = 0;
+
   lastWeatherCache.forEach((item) => {
     if (item.unavailable) {
+      shownCount++;
       const div = document.createElement('div');
       div.className = 'place-item';
       div.innerHTML = `
@@ -553,19 +695,20 @@ function renderRadarList() {
           <strong>${item.name}</strong>
           <div class="muted" style="font-size:0.82rem; margin-top:2px;">${item.reason || 'Dato non disponibile offline'}</div>
         </div>
-        <span class="badge badge-no">N/D</span>
+        <div class="place-actions">
+          <span class="badge badge-no">N/D</span>
+          <button type="button" class="btn-del-place" title="Rimuovi meta">✕</button>
+        </div>
       `;
+      div.querySelector('.btn-del-place').addEventListener('click', () => deletePlace(item.id));
       container.appendChild(div);
       return;
     }
 
-    const isOk =
-      item.rainMetric <= maxRain &&
-      item.windMetric <= maxWind &&
-      item.tempMetric >= minTemp;
+    const evalRes = evaluatePlaceWeather(item, prefs, isMonthly);
+    if (!evalRes.visibleByDefault && !showHidden) return;
 
-    if (!isOk && !showHidden) return;
-
+    shownCount++;
     const div = document.createElement('div');
     div.className = 'place-item';
     div.innerHTML = `
@@ -573,12 +716,76 @@ function renderRadarList() {
         <strong>${item.name}</strong>
         <div class="muted" style="font-size:0.82rem; margin-top:2px;">${item.summary}</div>
       </div>
-      <span class="badge ${isOk ? 'badge-ok' : 'badge-no'}">
-        ${isOk ? 'OTTIMA' : 'SCARTATA'}
-      </span>
+      <div class="place-actions">
+        <span class="badge ${evalRes.badgeClass}">${evalRes.status}</span>
+        <button type="button" class="btn-del-place" title="Rimuovi meta">✕</button>
+      </div>
     `;
+    div.querySelector('.btn-del-place').addEventListener('click', () => deletePlace(item.id));
     container.appendChild(div);
   });
+
+  if (lastWeatherCache.length > 0 && shownCount === 0) {
+    container.innerHTML = `<p class="muted" style="margin-top:10px;">Nessuna meta rientra nelle soglie attuali (attiva "Mostra anche scartate" in Soglie per vederle).</p>`;
+  }
+}
+
+/* --- AUTOCOMPLETE GEOCODING --- */
+function hideSuggestions() {
+  document.getElementById('search-suggestions').classList.add('hidden');
+}
+
+function handlePlaceAutocomplete() {
+  const query = document.getElementById('new-place-query').value.trim();
+  selectedSuggestion = null;
+
+  clearTimeout(searchDebounceTimer);
+  if (query.length < 2) {
+    hideSuggestions();
+    return;
+  }
+
+  searchDebounceTimer = setTimeout(async () => {
+    try {
+      const res = await fetch(
+        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=6&language=it`
+      );
+      const data = await res.json();
+      const box = document.getElementById('search-suggestions');
+      box.innerHTML = '';
+
+      if (!data.results || !data.results.length) {
+        hideSuggestions();
+        return;
+      }
+
+      data.results.forEach((loc) => {
+        const regionParts = [loc.admin1, loc.country].filter(Boolean).join(', ');
+        const displayLabel = `${loc.name} (${loc.country_code || ''})`;
+
+        const item = document.createElement('div');
+        item.className = 'suggestion-item';
+        item.innerHTML = `
+          <div><strong>${loc.name}</strong> (${loc.country_code || ''})</div>
+          <div class="suggestion-sub">${regionParts}</div>
+        `;
+        item.addEventListener('click', () => {
+          selectedSuggestion = {
+            name: displayLabel,
+            lat: loc.latitude,
+            lng: loc.longitude
+          };
+          document.getElementById('new-place-query').value = displayLabel;
+          hideSuggestions();
+        });
+        box.appendChild(item);
+      });
+
+      box.classList.remove('hidden');
+    } catch {
+      hideSuggestions();
+    }
+  }, 260);
 }
 
 async function addPlaceByName() {
@@ -586,36 +793,52 @@ async function addPlaceByName() {
   const tag = document.getElementById('new-place-tag').value;
   if (!query) return;
 
+  hideSuggestions();
+
+  if (selectedSuggestion) {
+    saveNewPlace(selectedSuggestion.name, selectedSuggestion.lat, selectedSuggestion.lng, tag);
+    selectedSuggestion = null;
+    document.getElementById('new-place-query').value = '';
+    return;
+  }
+
   setStatus('add-place-status', 'Ricerca coordinate...');
   try {
-    const res = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=it`);
+    const res = await fetch(
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=1&language=it`
+    );
     const data = await res.json();
     if (!data.results || !data.results.length) {
-      setStatus('add-place-status', 'Luogo non trovato.', true);
+      setStatus('add-place-status', 'Luogo non trovato. Prova a selezionarlo dai suggerimenti.', true);
       return;
     }
     const loc = data.results[0];
-    const places = getPlaces();
-    places.push({
-      id: String(Date.now()),
-      name: `${loc.name} (${loc.country_code})`,
-      lat: loc.latitude,
-      lng: loc.longitude,
-      tag
-    });
-    localStorage.setItem('radar_places', JSON.stringify(places));
+    const name = `${loc.name} (${loc.country_code})`;
+    saveNewPlace(name, loc.latitude, loc.longitude, tag);
     document.getElementById('new-place-query').value = '';
-    setStatus('add-place-status', `Aggiunto ${loc.name} a #${tag}!`);
-    activeTag = tag;
-    renderTags();
-    fetchWeatherForActiveTag();
   } catch {
     setStatus('add-place-status', 'Errore ricerca luogo.', true);
   }
 }
 
+function saveNewPlace(name, lat, lng, tag) {
+  const places = getPlaces();
+  places.push({
+    id: String(Date.now()),
+    name,
+    lat,
+    lng,
+    tag
+  });
+  localStorage.setItem('radar_places', JSON.stringify(places));
+  setStatus('add-place-status', `Salvata "${name}" in #${tag}!`);
+  activeTag = tag;
+  renderTags();
+  fetchWeatherForActiveTag();
+}
+
 function addCurrentApproxPlace() {
-  const tag = document.getElementById('new-place-tag').value;
+  const chosenTag = document.getElementById('new-place-tag').value;
   setStatus('add-place-status', 'Lettura posizione approssimativa...');
 
   if (!navigator.geolocation) {
@@ -625,24 +848,17 @@ function addCurrentApproxPlace() {
 
   navigator.geolocation.getCurrentPosition(
     (pos) => {
-      const name = prompt('Nome per questa meta vacanza (es. Spiaggia di Bergeggi):', 'Meta Locale');
-      if (!name) {
+      const name = prompt(`Nome per questa meta (verrà salvata in #${chosenTag}):`, 'Meta Locale');
+      if (!name || !name.trim()) {
         setStatus('add-place-status', '');
         return;
       }
-      const places = getPlaces();
-      places.push({
-        id: String(Date.now()),
-        name,
-        lat: Number(pos.coords.latitude.toFixed(3)),
-        lng: Number(pos.coords.longitude.toFixed(3)),
-        tag
-      });
-      localStorage.setItem('radar_places', JSON.stringify(places));
-      setStatus('add-place-status', `Salvata "${name}" in #${tag}!`);
-      activeTag = tag;
-      renderTags();
-      fetchWeatherForActiveTag();
+      saveNewPlace(
+        name.trim(),
+        Number(pos.coords.latitude.toFixed(3)),
+        Number(pos.coords.longitude.toFixed(3)),
+        chosenTag
+      );
     },
     () => {
       setStatus('add-place-status', 'Impossibile leggere la posizione.', true);
@@ -651,5 +867,6 @@ function addCurrentApproxPlace() {
   );
 }
 
+applyPrefsToInputs();
 bindEvents();
 initCarView();

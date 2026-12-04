@@ -6,6 +6,7 @@
   --muted: #94a3b8;
   --accent: #38bdf8;
   --ok: #22c55e;
+  --warn: #facc15;
   --danger: #ef4444;
   --radius: 14px;
 }
@@ -182,12 +183,20 @@ textarea {
   margin-top: 0;
 }
 
+/* Barra Tag + Pulsante + Tag */
+.tags-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
 .tags {
   display: flex;
   gap: 8px;
   overflow-x: auto;
-  padding-bottom: 8px;
-  margin-bottom: 12px;
+  padding-bottom: 4px;
+  flex: 1;
 }
 
 .tag-pill {
@@ -208,6 +217,62 @@ textarea {
   border-color: var(--accent);
 }
 
+.tag-add-btn {
+  padding: 7px 12px;
+  border-radius: 99px;
+  border: 1px dashed var(--accent);
+  background: rgba(56, 189, 248, 0.1);
+  color: var(--accent);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Dropdown suggerimenti ricerca */
+.autocomplete-box {
+  position: relative;
+}
+
+.suggestions-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  background: #0f172a;
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  margin-top: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+  z-index: 30;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+}
+
+.suggestion-item {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.suggestion-item:last-child {
+  border-bottom: none;
+}
+
+.suggestion-item:hover,
+.suggestion-item:active {
+  background: #1e293b;
+}
+
+.suggestion-sub {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+/* Risultati mete */
 .place-item {
   display: flex;
   justify-content: space-between;
@@ -217,15 +282,22 @@ textarea {
   background: #0f172a;
   border: 1px solid var(--border);
   margin-top: 8px;
-  gap: 10px;
+  gap: 8px;
+}
+
+.place-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .badge {
   padding: 4px 8px;
   border-radius: 6px;
-  font-size: 0.78rem;
-  font-weight: 700;
-  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
 }
 
 .badge-ok {
@@ -233,7 +305,32 @@ textarea {
   color: var(--ok);
 }
 
+.badge-good {
+  background: rgba(250, 204, 21, 0.2);
+  color: var(--warn);
+}
+
 .badge-no {
+  background: rgba(239, 68, 68, 0.2);
+  color: var(--danger);
+}
+
+.btn-del-place {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: rgba(148, 163, 184, 0.1);
+  color: var(--muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-del-place:active {
   background: rgba(239, 68, 68, 0.2);
   color: var(--danger);
 }
